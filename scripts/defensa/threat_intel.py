@@ -210,27 +210,22 @@ class ThreatIntelController:
                 print(f"⚠️ Error saving IP {ip_data['ip']}: {e}")
     
     def block_ip(self, ip: str) -> bool:
-        """Bloquea IP usando Defender"""
+        """Phase 2: propose a block through the human gate (never blocks directly)."""
         try:
             import subprocess
             result = subprocess.run(
             ["sudo", sys.executable,
-                 str(BASE_PATH / "scripts/defensa/el_defensor.py"),
-                 "--block", ip, "--json"],
+                 str(BASE_PATH / "scripts/defensa/proposals.py"),
+                 "--propose", ip, "--reason", "Threat intel: high-confidence malicious IP", "--source", "threat_intel", "--json"],
                 capture_output=True, text=True, timeout=10
             )
             if result.returncode == 0:
-                conn = sqlite3.connect(DB_FILE)
-                cursor = conn.cursor()
-                cursor.execute('''
-                    UPDATE malicious_ips SET blocked = 1 WHERE ip = ?
-                ''', (ip,))
-                conn.commit()
-                conn.close()
+                # Phase 2: a proposal is not a block, so the blocked flag is NOT set here.
+                # It is set only when a human approval executes - that record lives in the proposal queue.
                 return True
         except Exception as e:
             if self.verbose:
-                print(f"⚠️ Error blocking IP {ip}: {e}")
+                print(f"Error proposing block for IP {ip}: {e}")
         return False
     
     def update(self) -> Tuple[bool, str]:

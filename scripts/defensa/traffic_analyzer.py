@@ -159,12 +159,12 @@ class ThreatIntelClient:
         return {"malicious": False}
     
     def block_ip(self, ip: str) -> bool:
-        """Bloquea IP via threat intel"""
+        """Phase 2: propose a block through the human gate (via proposals.py)."""
         try:
             result = subprocess.run(
             ["sudo", sys.executable,
-                 str(BASE_PATH / "scripts/defensa/threat_intel.py"),
-                 "--block", ip, "--json"],
+                 str(BASE_PATH / "scripts/defensa/proposals.py"),
+                 "--propose", ip, "--reason", "Traffic analyzer requested block", "--source", "traffic_analyzer", "--json"],
                 capture_output=True, text=True, timeout=10
             )
             return result.returncode == 0
@@ -273,7 +273,7 @@ class ConnectionAnalyzer:
             # Si es IP maliciosa, intentar bloquear automáticamente
             if threat_info.get("malicious") and threat_info.get("confidence", 0) > 80:
                 if self.verbose:
-                    print(f"🚫 Intentando bloquear IP maliciosa: {ip}")
+                    print(f"Proposing block for malicious IP: {ip}")
                 self.threat_intel.block_ip(ip)
             
             if self.verbose:

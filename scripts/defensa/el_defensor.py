@@ -398,6 +398,8 @@ class AlertMonitor:
         return None
 
     def _handle_alert(self, ip: str, alert_line: str):
+        # Phase 2 (human gate): the monitor no longer blocks on its own.
+        # It proposes the block; a human approves before the Defender moves.
         self.logger.alert(f"Attack detected from IP: {ip}")
 
         if self.firewall.is_blocked(ip):
@@ -405,10 +407,17 @@ class AlertMonitor:
             self.stats["ips_already_blocked"] += 1
             return
 
-        if self.firewall.block_ip(ip):
-            self.stats["ips_blocked"] += 1
-            self._record_blocked_ip(ip, alert_line)
-        else:
+        try:
+            import proposals
+            result = proposals.propose_block(
+                ip,
+                reason=f"Defender monitor alert: {alert_line.strip()[:120]}",
+                source="defensor_monitor",
+            )
+            self.stats["proposals_created"] = self.stats.get("proposals_created", 0) + 1
+            self.logger.info(f"Block proposed for IP {ip} (ref: {result.get('id', result.get('status'))})")
+        except Exception as e:
+            self.logger.error(f"Error proposing block for IP {ip}: {e}")
             self.stats["block_failures"] += 1
 
     def _record_blocked_ip(self, ip: str, alert_line: str):

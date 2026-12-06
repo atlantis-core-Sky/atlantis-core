@@ -130,15 +130,15 @@ def block_ip_automatically(ip: str, reason: str, honeypot_type: str) -> bool:
     try:
         result = subprocess.run(
             ["sudo", sys.executable,
-             str(BASE_PATH / "scripts/defensa/el_defensor.py"),
-             "--block", ip, "--json"],
+             str(BASE_PATH / "scripts/defensa/proposals.py"),
+             "--propose", ip, "--reason", reason, "--source", "honeypot_advanced", "--json"],
             capture_output=True, text=True, timeout=10
         )
         if result.returncode == 0:
-            print(f"🚫 [AUTOMATIC BLOCK] {ip} - {reason}")
+            print(f"[BLOCK PROPOSED] {ip} - {reason} (pending human approval)")
             return True
     except Exception as e:
-        print(f"⚠️ Error blocking {ip}: {e}")
+        print(f"Error proposing block for {ip}: {e}")
 
     return False
 

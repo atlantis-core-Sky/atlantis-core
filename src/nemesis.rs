@@ -488,6 +488,30 @@ impl Nemesis {
         self.run_python_script("el_defensor.py", &["--stats", "--json"])
     }
 
+    // ============================================================
+    // PROPOSALS MODULE (Phase 2: the human gate)
+    // ============================================================
+
+    pub fn proposals_list(&self) -> Result<String, Box<dyn Error>> {
+        println!("NEMESIS: Listing block proposals...");
+        self.run_python_script("proposals.py", &["--list", "--json"])
+    }
+
+    pub fn proposals_pending(&self) -> Result<String, Box<dyn Error>> {
+        println!("NEMESIS: Listing pending block proposals...");
+        self.run_python_script("proposals.py", &["--list", "--status", "pending", "--json"])
+    }
+
+    pub fn proposals_approve(&self, proposal_id: &str) -> Result<String, Box<dyn Error>> {
+        println!("NEMESIS: Approving block proposal {}...", proposal_id);
+        self.run_python_script("proposals.py", &["--approve", proposal_id, "--json"])
+    }
+
+    pub fn proposals_reject(&self, proposal_id: &str) -> Result<String, Box<dyn Error>> {
+        println!("NEMESIS: Rejecting block proposal {}...", proposal_id);
+        self.run_python_script("proposals.py", &["--reject", proposal_id, "--json"])
+    }
+
     pub fn auto_defend(&self) -> Result<String, Box<dyn Error>> {
         println!("🤖 NEMESIS: Starting automatic defense mode...");
         self.run_python_script("el_defensor.py", &["--auto", "--json"])

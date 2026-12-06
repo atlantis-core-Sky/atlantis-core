@@ -113,6 +113,141 @@ struct ChatRequest {
     question: String,
 }
 
+
+// ============================================================
+// BLOCK PROPOSALS (Phase 2: the human gate)
+// ============================================================
+
+#[derive(Deserialize)]
+struct ProposalDecisionRequest {
+    id: String,
+}
+
+async fn list_pending(
+    state: web::Data<AppState>,
+    http_req: HttpRequest,
+) -> impl Responder {
+    if !validate_token(&http_req) {
+        return HttpResponse::Unauthorized().json(ApiResponse::<String> {
+            success: false,
+            data: None,
+            error: Some("Invalid or missing API token".to_string()),
+            timestamp: chrono::Local::now().to_rfc3339(),
+        });
+    }
+
+    let nemesis = state.nemesis.lock().unwrap();
+
+    match nemesis.proposals_list() {
+        Ok(data) => {
+            match serde_json::from_str::<serde_json::Value>(&data) {
+                Ok(json_data) => HttpResponse::Ok().json(ApiResponse {
+                    success: true,
+                    data: Some(json_data),
+                    error: None,
+                    timestamp: chrono::Local::now().to_rfc3339(),
+                }),
+                Err(_) => HttpResponse::Ok().json(ApiResponse {
+                    success: true,
+                    data: Some(data),
+                    error: None,
+                    timestamp: chrono::Local::now().to_rfc3339(),
+                }),
+            }
+        }
+        Err(e) => HttpResponse::InternalServerError().json(ApiResponse::<String> {
+            success: false,
+            data: None,
+            error: Some(e.to_string()),
+            timestamp: chrono::Local::now().to_rfc3339(),
+        }),
+    }
+}
+
+async fn approve_pending(
+    state: web::Data<AppState>,
+    http_req: HttpRequest,
+    req: web::Json<ProposalDecisionRequest>,
+) -> impl Responder {
+    if !validate_token(&http_req) {
+        return HttpResponse::Unauthorized().json(ApiResponse::<String> {
+            success: false,
+            data: None,
+            error: Some("Invalid or missing API token".to_string()),
+            timestamp: chrono::Local::now().to_rfc3339(),
+        });
+    }
+
+    let nemesis = state.nemesis.lock().unwrap();
+
+    match nemesis.proposals_approve(&req.id) {
+        Ok(data) => {
+            match serde_json::from_str::<serde_json::Value>(&data) {
+                Ok(json_data) => HttpResponse::Ok().json(ApiResponse {
+                    success: true,
+                    data: Some(json_data),
+                    error: None,
+                    timestamp: chrono::Local::now().to_rfc3339(),
+                }),
+                Err(_) => HttpResponse::Ok().json(ApiResponse {
+                    success: true,
+                    data: Some(data),
+                    error: None,
+                    timestamp: chrono::Local::now().to_rfc3339(),
+                }),
+            }
+        }
+        Err(e) => HttpResponse::InternalServerError().json(ApiResponse::<String> {
+            success: false,
+            data: None,
+            error: Some(e.to_string()),
+            timestamp: chrono::Local::now().to_rfc3339(),
+        }),
+    }
+}
+
+async fn reject_pending(
+    state: web::Data<AppState>,
+    http_req: HttpRequest,
+    req: web::Json<ProposalDecisionRequest>,
+) -> impl Responder {
+    if !validate_token(&http_req) {
+        return HttpResponse::Unauthorized().json(ApiResponse::<String> {
+            success: false,
+            data: None,
+            error: Some("Invalid or missing API token".to_string()),
+            timestamp: chrono::Local::now().to_rfc3339(),
+        });
+    }
+
+    let nemesis = state.nemesis.lock().unwrap();
+
+    match nemesis.proposals_reject(&req.id) {
+        Ok(data) => {
+            match serde_json::from_str::<serde_json::Value>(&data) {
+                Ok(json_data) => HttpResponse::Ok().json(ApiResponse {
+                    success: true,
+                    data: Some(json_data),
+                    error: None,
+                    timestamp: chrono::Local::now().to_rfc3339(),
+                }),
+                Err(_) => HttpResponse::Ok().json(ApiResponse {
+                    success: true,
+                    data: Some(data),
+                    error: None,
+                    timestamp: chrono::Local::now().to_rfc3339(),
+                }),
+            }
+        }
+        Err(e) => HttpResponse::InternalServerError().json(ApiResponse::<String> {
+            success: false,
+            data: None,
+            error: Some(e.to_string()),
+            timestamp: chrono::Local::now().to_rfc3339(),
+        }),
+    }
+}
+
 fn get_base_path() -> PathBuf {
     let exe_path = std::env::current_exe()
         .expect("Failed to get executable path");
@@ -808,6 +943,9 @@ pub async fn run_server() -> std::io::Result<()> {
             .route("/api/ia/ask", web::post().to(ia_ask))
             .route("/api/ia/safe-mode", web::get().to(ia_safe_mode_status))
             .route("/api/ia/toggle-safe-mode", web::post().to(ia_toggle_safe_mode))
+            .route("/api/pending", web::get().to(list_pending))
+            .route("/api/pending/approve", web::post().to(approve_pending))
+            .route("/api/pending/reject", web::post().to(reject_pending))
     })
     .bind(("127.0.0.1", 8080))?
     .run()

@@ -54,3 +54,7 @@ data/.memory_key
 data/.api_token
 data/*/*
 !data/*/.gitkeep
+
+data/pending_actions.json
+data/trust_list.json
+data/gate_config.json

@@ -214,17 +214,18 @@ class ARPDetector:
             self.logger.info(f"Learned new mapping: {ip} -> {mac}")
         return True
 
-    def _block_attacker(self, ip: str):
+    def _propose_block_attacker(self, ip: str):
+        """Phase 2 (human gate): detections propose a block; a human approves."""
         try:
-            import el_defensor
-            from el_defensor import DefenderController
-            controller = DefenderController(verbose=False, json_output=True)
-            if controller.block_ip(ip):
-                self.logger.success(f"🚫 Attacking IP {ip} automatically blocked")
-            else:
-                self.logger.error(f"❌ Could not block IP {ip}")
+            import proposals
+            result = proposals.propose_block(
+                ip,
+                reason="ARP spoofing detected",
+                source="detective_arp",
+            )
+            self.logger.info(f"Block proposed for IP {ip} (ref: {result.get('id', result.get('status'))})")
         except Exception as e:
-            self.logger.error(f"Error blocking IP {ip}: {e}")
+            self.logger.error(f"Error proposing block for IP {ip}: {e}")
 
     def process_packet(self, packet) -> Optional[Dict[str, Any]]:
         if ARP not in packet:
@@ -268,8 +269,8 @@ class ARPDetector:
                     self._save_alert(alert)
 
                     if self.auto_block:
-                        self.logger.info(f"🔒 Activating automatic block for IP {packet_info['src_ip']}")
-                        self._block_attacker(packet_info["src_ip"])
+                        self.logger.info(f"Proposing block for IP {packet_info['src_ip']} (human gate)")
+                        self._propose_block_attacker(packet_info["src_ip"])
 
                     return alert
             else:

@@ -200,6 +200,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             println!(" 14. Advanced Honeypots (HTTP, FTP, SMB)");
             println!(" 15. Traffic Analyzer (Network Monitoring)");
             println!(" 16. Threat Intelligence");
+            println!(" 17. Block proposals (human gate)");
             println!("  0. Exit");
 
             let mut choice = String::new();
@@ -725,12 +726,64 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                 }
+                "17" => {
+                    loop {
+                        println!("\nBLOCK PROPOSALS - Human gate");
+                        println!("  ------------------------------------");
+                        println!("  1. List all proposals");
+                        println!("  2. List pending only");
+                        println!("  3. Approve a proposal (executes the block)");
+                        println!("  4. Reject a proposal");
+                        println!("  0. Back to main menu");
+
+                        let mut prop_choice = String::new();
+                        std::io::stdin().read_line(&mut prop_choice)?;
+
+                        match prop_choice.trim() {
+                            "1" => {
+                                match nemesis.proposals_list() {
+                                    Ok(result) => println!("\nPROPOSALS:\n{}", result),
+                                    Err(e) => println!("Failed to list proposals: {}", e),
+                                }
+                            }
+                            "2" => {
+                                match nemesis.proposals_pending() {
+                                    Ok(result) => println!("\nPENDING PROPOSALS:\n{}", result),
+                                    Err(e) => println!("Failed to list pending proposals: {}", e),
+                                }
+                            }
+                            "3" => {
+                                println!("Enter the proposal ID to approve:");
+                                let mut pid = String::new();
+                                std::io::stdin().read_line(&mut pid)?;
+                                match nemesis.proposals_approve(pid.trim()) {
+                                    Ok(result) => println!("\nDECISION RECORDED:\n{}", result),
+                                    Err(e) => println!("Failed to approve: {}", e),
+                                }
+                            }
+                            "4" => {
+                                println!("Enter the proposal ID to reject:");
+                                let mut pid = String::new();
+                                std::io::stdin().read_line(&mut pid)?;
+                                match nemesis.proposals_reject(pid.trim()) {
+                                    Ok(result) => println!("\nDECISION RECORDED:\n{}", result),
+                                    Err(e) => println!("Failed to reject: {}", e),
+                                }
+                            }
+                            "0" => {
+                                println!("Back to main menu.");
+                                break;
+                            }
+                            _ => println!("Invalid option. Please choose 0-4."),
+                        }
+                    }
+                }
                 "0" => {
                     println!("\n👋 Exiting NEMESIS module.");
                     break;
                 }
                 _ => {
-                    println!("❌ Invalid option. Please choose 0-16.");
+                    println!("❌ Invalid option. Please choose 0-17.");
                 }
             }
         }

@@ -285,15 +285,11 @@ class ZombieController:
         return None
 
     def _block_ip(self, ip: str):
-        """Blocks IP using the defender"""
-        try:
-            import el_defensor
-            from el_defensor import DefenderController
-            controller = DefenderController(verbose=False, json_output=True)
-            if controller.block_ip(ip):
-                self.logger.info(f"IP {ip} blocked by Zombie")
-        except Exception as e:
-            self.logger.error(f"IP block error {ip}: {e}")
+        """Phase 2 (human gate): Zombie no longer blocks IPs found inside
+        flagged files. An IP string written in a file is not evidence
+        against its owner. The file is quarantined - and that is all.
+        Kept as a logged no-op so the call sites stay honest."""
+        self.logger.info(f"IP {ip} found in a flagged file - NOT blocked (quarantine only)")
 
     def scan_file(self, file_path: str, interactive: bool = True, json_output: bool = False) -> Dict[str, Any]:
         """Scans a single file with validations"""
