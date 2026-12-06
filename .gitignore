@@ -49,3 +49,8 @@ data/venom_logs/*.log
 data/honeypot_status.json
 data/honeypot_status.json
 data/venom_logs/*.log
+data/.memory_key
+.env
+data/.api_token
+data/*/*
+!data/*/.gitkeep

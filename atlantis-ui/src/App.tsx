@@ -6,7 +6,7 @@ import axios from 'axios';
 // ============================================================
 // API base URL and authentication token
 const API_URL = 'http://localhost:8080';
-const API_TOKEN = 'ATLANTIS_SECURE_2026';
+const API_TOKEN = import.meta.env.VITE_ATLANTIS_API_TOKEN ?? '';
 
 // Axios interceptors for logging requests/responses (development only)
 axios.interceptors.request.use(

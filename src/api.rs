@@ -24,12 +24,51 @@ struct ApiResponse<T> {
     timestamp: String,
 }
 
-const API_TOKEN: &str = "ATLANTIS_SECURE_2026";
+/// API token.
+///
+/// NEVER lives in the code. Load order:
+/// 1. Environment variable ATLANTIS_API_TOKEN.
+/// 2. Local file data/.api_token (kept out of git).
+/// 3. If neither exists: a random token is generated and saved
+///    to data/.api_token with 0600 permissions.
+static API_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn api_token() -> &'static str {
+    API_TOKEN.get_or_init(|| {
+        if let Ok(raw) = std::env::var("ATLANTIS_API_TOKEN") {
+            let t = raw.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+        let path = std::path::Path::new("data/.api_token");
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let t = raw.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+        let bytes: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
+        let token: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::write(path, &token).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
+            println!("API token generated and saved to data/.api_token");
+        }
+        token
+    })
+}
 
 fn validate_token(req: &HttpRequest) -> bool {
     if let Some(auth_header) = req.headers().get("X-API-Token") {
         if let Ok(token) = auth_header.to_str() {
-            return token == API_TOKEN;
+            return token == api_token();
         }
     }
     false
@@ -743,7 +782,8 @@ pub async fn run_server() -> std::io::Result<()> {
     });
 
     println!("🌐 Starting EL OJO 2.0 API server at http://localhost:8080");
-    println!("🔑 API Token: X-API-Token: ATLANTIS_SECURE_2026");
+    let _ = api_token();
+    println!("API token loaded (send it in the X-API-Token header)");
 
     HttpServer::new(move || {
         let cors = Cors::default()

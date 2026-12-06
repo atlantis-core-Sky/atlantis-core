@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2021"
 description = "ATLANTIS-NEXUS Core - Autonomous Agent Operating System"
 authors = ["The Architect"]
-license = "Proprietary"
+license = "MIT"
 
 [dependencies]
 # Async runtime

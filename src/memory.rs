@@ -314,12 +314,13 @@ impl Memory {
         // Añadir a self.events
         self.events.extend(all_new_events);
 
-        // Ordenar por timestamp descendente (más reciente primero)
-        self.events.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        // Sort ascending by timestamp (oldest first): storage is chronological.
+        // recent_events() slices the tail and presents it newest-first.
+        self.events.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
 
-        // Mantener solo los últimos 1000 eventos
+        // Keep only the most recent 1000 events (the tail, in ascending order)
         if self.events.len() > 1000 {
-            self.events = self.events[0..1000].to_vec();
+            self.events = self.events.split_off(self.events.len() - 1000);
         }
 
         println!("📂 Total events loaded: {}", self.events.len());
@@ -457,7 +458,9 @@ impl Memory {
             .collect()
     }
 
-    /// Get recent events
+    /// Get the most recent events, newest first.
+    /// Storage is chronological (oldest first), so the newest events are
+    /// the tail of the vector; they are returned in reverse order.
     pub fn recent_events(&self, limit: usize) -> Vec<&SecurityEvent> {
         let start = if self.events.len() > limit {
             self.events.len() - limit
@@ -465,7 +468,7 @@ impl Memory {
             0
         };
 
-        self.events[start..].iter().collect()
+        self.events[start..].iter().rev().collect()
     }
 
     /// Get statistics

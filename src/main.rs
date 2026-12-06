@@ -13,7 +13,7 @@ use memory::Memory;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    println!("🛡️ ATLANTIS-NEXUS CORE v2.0.0 - COMPLETE DEFENSE SUITE + WEB INTERFACE");
+    println!("🛡️ ATLANTIS-NEXUS CORE v{} - COMPLETE DEFENSE SUITE + WEB INTERFACE", env!("CARGO_PKG_VERSION"));
     println!("=========================================================================");
 
     // Check Ollama connection
