@@ -159,12 +159,40 @@ class ThreatSources:
         return ips
     
     @staticmethod
-    def manual_list():
-        return [
-            {"ip": "185.130.5.253", "source": "Manual", "category": "C2", "confidence": 95},
-            {"ip": "94.102.61.78", "source": "Manual", "category": "C2", "confidence": 95},
-            {"ip": "45.155.205.233", "source": "Manual", "category": "C2", "confidence": 95},
-        ]
+    def urlhaus():
+        """URLhaus recent malware URLs (abuse.ch). Needs a free Auth-Key:
+        env ABUSE_AUTH_KEY or data/.abuse_auth_key. IP hosts only."""
+        import os
+        import re
+        key = os.environ.get("ABUSE_AUTH_KEY", "").strip()
+        if not key:
+            key_file = Path(__file__).resolve().parents[2] / "data" / ".abuse_auth_key"
+            try:
+                key = key_file.read_text(encoding="utf-8").strip()
+            except Exception:
+                key = ""
+        if not key:
+            return []
+        ips = []
+        seen = set()
+        try:
+            url = "https://urlhaus-api.abuse.ch/v1/urls/recent/limit/1000/"
+            response = requests.get(url, headers={"Auth-Key": key}, timeout=30)
+            if response.status_code == 200:
+                data = response.json()
+                for entry in data.get("urls", []):
+                    host = entry.get("host", "")
+                    if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host) and host not in seen:
+                        seen.add(host)
+                        ips.append({
+                            "ip": host,
+                            "source": "URLhaus",
+                            "category": "Malware URL",
+                            "confidence": 85
+                        })
+        except Exception:
+            pass
+        return ips
 
 # ============================================================
 # CONTROLADOR PRINCIPAL
@@ -209,7 +237,7 @@ class ThreatIntelController:
             if self.verbose:
                 print(f"⚠️ Error saving IP {ip_data['ip']}: {e}")
     
-    def block_ip(self, ip: str) -> bool:
+    def block_ip(self, ip: str) -> str:
         """Phase 2: propose a block through the human gate (never blocks directly)."""
         try:
             import subprocess
@@ -222,17 +250,21 @@ class ThreatIntelController:
             if result.returncode == 0:
                 # Phase 2: a proposal is not a block, so the blocked flag is NOT set here.
                 # It is set only when a human approval executes - that record lives in the proposal queue.
-                return True
+                # Return the gate verdict: pending / already_pending / already_decided / ...
+                try:
+                    return json.loads(result.stdout).get("status", "")
+                except Exception:
+                    return ""
         except Exception as e:
             if self.verbose:
                 print(f"Error proposing block for IP {ip}: {e}")
         return False
     
     def update(self) -> Tuple[bool, str]:
-        """Actualiza todas las fuentes y bloquea automáticamente IPs de alta confianza"""
+        """Refresh all sources and propose blocks for high-confidence IPs."""
         all_ips = []
         sources_used = []
-        blocked_count = 0
+        proposed_count = 0
         
         # Feodo Tracker
         try:
@@ -241,10 +273,10 @@ class ThreatIntelController:
                 all_ips.extend(ips)
                 sources_used.append("Feodo Tracker")
                 if self.verbose:
-                    print(f"✅ Feodo Tracker: {len(ips)} IPs")
+                    print(f"Feodo Tracker: {len(ips)} IPs")
         except Exception as e:
             if self.verbose:
-                print(f"⚠️ Feodo Tracker error: {e}")
+                print(f"Feodo Tracker error: {e}")
         
         # SSL Blacklist
         try:
@@ -253,10 +285,10 @@ class ThreatIntelController:
                 all_ips.extend(ips)
                 sources_used.append("SSL Blacklist")
                 if self.verbose:
-                    print(f"✅ SSL Blacklist: {len(ips)} IPs")
+                    print(f"SSL Blacklist: {len(ips)} IPs")
         except Exception as e:
             if self.verbose:
-                print(f"⚠️ SSL Blacklist error: {e}")
+                print(f"SSL Blacklist error: {e}")
         
         # Tor Exit Nodes
         try:
@@ -265,44 +297,51 @@ class ThreatIntelController:
                 all_ips.extend(ips)
                 sources_used.append("Tor Exit Nodes")
                 if self.verbose:
-                    print(f"✅ Tor Exit Nodes: {len(ips)} IPs")
+                    print(f"Tor Exit Nodes: {len(ips)} IPs")
         except Exception as e:
             if self.verbose:
-                print(f"⚠️ Tor Exit Nodes error: {e}")
+                print(f"Tor Exit Nodes error: {e}")
         
-        # Lista manual
-        ips = self.sources.manual_list()
-        all_ips.extend(ips)
-        sources_used.append("Manual")
-        if self.verbose:
-            print(f"✅ Manual: {len(ips)} IPs")
+        # URLhaus (needs a free abuse.ch Auth-Key; empty without one)
+        try:
+            ips = self.sources.urlhaus()
+            if ips:
+                all_ips.extend(ips)
+                sources_used.append("URLhaus")
+                if self.verbose:
+                    print(f"URLhaus: {len(ips)} IPs")
+            elif self.verbose:
+                print("URLhaus: no IPs (missing Auth-Key or empty feed)")
+        except Exception as e:
+            if self.verbose:
+                print(f"URLhaus error: {e}")
         
-        # Guardar en base de datos y bloquear automáticamente
+        # Save to the database; high-confidence IPs go to the human gate
         for ip_data in all_ips:
             self._save_ip(ip_data)
             
-            # Bloquear automáticamente IPs de alta confianza (> 80)
+            # Propose a block for high-confidence IPs (> 80)
             confidence = ip_data.get("confidence", 50)
             if confidence > 80:
-                if self.block_ip(ip_data["ip"]):
-                    blocked_count += 1
+                if self.block_ip(ip_data["ip"]) == "pending":
+                    proposed_count += 1
                     if self.verbose:
-                        print(f"   🚫 Bloqueada automáticamente: {ip_data['ip']} ({ip_data.get('category', 'Unknown')})")
+                        print(f"   Proposed: {ip_data['ip']} ({ip_data.get('category', 'Unknown')})")
         
-        # Registrar actualización
+        # Record the update
         try:
             conn = sqlite3.connect(DB_FILE)
             cursor = conn.cursor()
             cursor.execute('''
                 INSERT INTO updates (timestamp, source, ips_added, blocked)
                 VALUES (?, ?, ?, ?)
-            ''', (datetime.now().isoformat(), ", ".join(sources_used), len(all_ips), blocked_count))
+            ''', (datetime.now().isoformat(), ", ".join(sources_used), len(all_ips), proposed_count))
             conn.commit()
             conn.close()
         except:
             pass
         
-        return True, f"Updated {len(all_ips)} IPs from {len(sources_used)} sources, blocked {blocked_count}"
+        return True, f"Updated {len(all_ips)} IPs from {len(sources_used)} sources, proposed {proposed_count}"
     
     def check_ip(self, ip: str) -> Dict:
         if not self.db_initialized:
@@ -338,8 +377,8 @@ class ThreatIntelController:
             "by_source": {},
             "by_category": {},
             "last_update": None,
-            "blocked_count": 0,
-            "last_update_blocked": 0
+            "pending_proposals": 0,
+            "last_update_proposed": 0
         }
         
         if not self.db_initialized or not DB_FILE.exists():
@@ -360,19 +399,23 @@ class ThreatIntelController:
             for row in cursor.fetchall():
                 stats["by_category"][row[0]] = row[1]
             
-            cursor.execute("SELECT COUNT(*) FROM malicious_ips WHERE blocked = 1")
-            stats["blocked_count"] = cursor.fetchone()[0]
+            # Pending proposals live in the gate queue, not in this database.
+            queue_file = BASE_PATH / "data" / "pending_actions.json"
+            if queue_file.exists():
+                queue = json.loads(queue_file.read_text(encoding="utf-8"))
+                stats["pending_proposals"] = sum(
+                    1 for p in queue if p.get("status") == "pending")
             
             cursor.execute("SELECT timestamp, blocked FROM updates ORDER BY id DESC LIMIT 1")
             row = cursor.fetchone()
             if row:
                 stats["last_update"] = row[0]
-                stats["last_update_blocked"] = row[1]
+                stats["last_update_proposed"] = row[1]
             
             conn.close()
         except Exception as e:
             if self.verbose:
-                print(f"⚠️ Error getting stats: {e}")
+                print(f"Error getting stats: {e}")
         
         return stats
     
@@ -381,9 +424,9 @@ class ThreatIntelController:
         return {
             "running": False,
             "total_ips": stats["total_ips"],
-            "blocked_count": stats["blocked_count"],
+            "pending_proposals": stats["pending_proposals"],
             "last_update": stats["last_update"],
-            "last_update_blocked": stats["last_update_blocked"]
+            "last_update_proposed": stats["last_update_proposed"]
         }
 
 # ============================================================
@@ -440,7 +483,7 @@ def main():
         else:
             print(f"\n🛡️ THREAT INTELLIGENCE STATISTICS")
             print(f"Total malicious IPs: {stats['total_ips']}")
-            print(f"Blocked: {stats['blocked_count']}")
+            print(f"Pending proposals: {stats['pending_proposals']}")
             print(f"Last update: {stats['last_update'] or 'Never'}")
             print(f"Blocked in last update: {stats.get('last_update_blocked', 0)}")
             if stats['by_source']:
@@ -460,7 +503,7 @@ def main():
         else:
             print(f"Running: ⏸️ (manual updates)")
             print(f"Total IPs: {status['total_ips']}")
-            print(f"Blocked: {status['blocked_count']}")
+            print(f"Pending proposals: {status['pending_proposals']}")
             print(f"Last update: {status['last_update'] or 'Never'}")
         return
     

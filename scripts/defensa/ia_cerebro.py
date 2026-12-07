@@ -347,6 +347,10 @@ class CommandExecutor:
         if status == "already_pending":
             return (f"{action} for IP {ip} is already pending "
                     f"(proposal {proposal.get('id')}).")
+        if status == "already_decided":
+            return (f"{action} for IP {ip} was already decided "
+                    f"(proposal {proposal.get('id')}, {proposal.get('decided_status')}); "
+                    f"not re-proposed.")
         if status == "skipped_trusted":
             return f"IP {ip} is on the trust list; no block proposed."
         if status == "approved":

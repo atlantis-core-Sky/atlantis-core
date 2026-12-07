@@ -10,7 +10,7 @@ ATLANTIS - ARP SPOOFING DETECTOR v3.4 (RELATIVE PATHS)
 • Persistent alert storage
 • Input sanitization
 • Automatic network detection (works on any network)
-• AUTOMATIC BLOCKING of attacking IPs
+• Human-gated block proposals for detected spoofing
 • RELATIVE PATHS to the Atlantis executable
 """
 
@@ -20,6 +20,8 @@ import json
 import time
 import signal
 import argparse
+import re
+import ipaddress
 import threading
 import subprocess
 import shlex
@@ -59,7 +61,7 @@ BASELINE_FILE = DEFENSA_DIR / "baseline.json"
 LOG_FILE = DEFENSA_DIR / "detective.log"
 ALERTS_FILE = DEFENSA_DIR / "detective_alerts.json"
 
-print(f"📁 Data directory: {DATA_DIR}", file=sys.stderr)
+print(f"Data directory: {DATA_DIR}", file=sys.stderr)
 
 # ============================================================
 # INPUT SANITIZATION
@@ -126,39 +128,40 @@ class Logger:
     def info(self, message: str):
         self._write("INFO", message)
         if self.verbose:
-            print(f"ℹ️ {message}")
+            print(f"INFO: {message}")
 
     def warning(self, message: str):
         self._write("WARNING", message)
         if self.verbose:
-            print(f"⚠️ {message}")
+            print(f"WARN: {message}")
 
     def error(self, message: str):
         self._write("ERROR", message)
         if self.verbose:
-            print(f"❌ {message}")
+            print(f"ERROR: {message}")
 
     def success(self, message: str):
         self._write("SUCCESS", message)
         if self.verbose:
-            print(f"✅ {message}")
+            print(f"OK: {message}")
 
     def alert(self, message: str):
         self._write("ALERT", message)
         if self.verbose:
-            print(f"🚨 {message}")
+            print(f"ALERT: {message}")
 
     def _write(self, level: str, message: str):
         try:
             timestamp = datetime.now().isoformat()
-            with open(self.log_file, 'a', encoding='utf-8') as f:
+            with open(self.log_file, "a", encoding="utf-8") as f:
                 f.write(f"[{timestamp}] {level}: {message}\n")
-        except:
+        except Exception:
             pass
 
 # ============================================================
 # ARP DETECTION ENGINE
 # ============================================================
+
 class ARPDetector:
     """Professional ARP Spoofing Detection Engine with Auto-Block"""
 
@@ -172,6 +175,9 @@ class ARPDetector:
         auto_block: bool = True,
     ):
         self.trust_table: Dict[str, str] = {}
+        self.gateway_ip: Optional[str] = None
+        self.baseline_loaded = False
+        self.observed_unknown = set()
         self.alerts: List[Dict[str, Any]] = []
         self.threshold = threshold
         self.json_output = json_output
@@ -185,42 +191,94 @@ class ARPDetector:
 
         self._load_baseline()
 
-    def _load_baseline(self) -> bool:
-        if not BASELINE_FILE.exists():
-            self.logger.warning("No baseline file found. Run Vigía first.")
-            return False
-
+    @staticmethod
+    def _normalize_ip(value) -> Optional[str]:
         try:
-            with open(BASELINE_FILE, 'r', encoding='utf-8') as f:
-                devices = json.load(f)
-                for d in devices:
-                    if 'ip' in d and 'mac' in d:
-                        self.trust_table[d['ip']] = d['mac'].lower()
-            self.logger.success(f"Loaded {len(self.trust_table)} trusted devices")
-            return True
+            return str(ipaddress.IPv4Address(str(value).strip()))
+        except (ipaddress.AddressValueError, ValueError):
+            return None
+
+    @staticmethod
+    def _normalize_mac(value) -> Optional[str]:
+        mac = str(value).strip().lower().replace("-", ":")
+        if mac == "00:00:00:00:00:00":
+            return None
+        if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
+            return None
+        return mac
+
+    @classmethod
+    def _detect_gateway_ip(cls) -> Optional[str]:
+        try:
+            import netifaces
+            gateway = netifaces.gateways().get("default", {}).get(netifaces.AF_INET)
+            if gateway:
+                return cls._normalize_ip(gateway[0])
+        except Exception:
+            pass
+        return None
+
+    def _load_baseline(self) -> bool:
+        self.trust_table = {}
+        self.gateway_ip = None
+        self.baseline_loaded = False
+        if not BASELINE_FILE.exists():
+            self.logger.warning("No baseline file found. Run Vigia first.")
+            return False
+        try:
+            with open(BASELINE_FILE, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            devices = payload.get("devices", []) if isinstance(payload, dict) else payload
+            if not isinstance(devices, list):
+                raise ValueError("baseline must be a list of devices")
+
+            conflicts = set()
+            for device in devices:
+                if not isinstance(device, dict):
+                    continue
+                ip = self._normalize_ip(device.get("ip"))
+                mac = self._normalize_mac(device.get("mac"))
+                if not ip or not mac:
+                    continue
+                if ip in self.trust_table and self.trust_table[ip] != mac:
+                    conflicts.add(ip)
+                    del self.trust_table[ip]
+                    continue
+                if ip not in conflicts:
+                    self.trust_table[ip] = mac
+                if device.get("role") == "gateway" or device.get("is_gateway") is True:
+                    self.gateway_ip = ip
+
+            if self.gateway_ip not in self.trust_table:
+                self.gateway_ip = self._detect_gateway_ip()
+            self.baseline_loaded = bool(self.trust_table)
+            self.logger.success(
+                f"Loaded {len(self.trust_table)} trusted devices from Vigia baseline"
+                + (f"; gateway {self.gateway_ip}" if self.gateway_ip else "")
+            )
+            if conflicts:
+                self.logger.warning(
+                    "Ignored conflicting baseline mappings for: " + ", ".join(sorted(conflicts))
+                )
+            return self.baseline_loaded
         except Exception as e:
             self.logger.error(f"Failed to load baseline: {e}")
             return False
 
     def add_to_trust(self, ip: str, mac: str) -> bool:
-        ip = ip.lower()
-        mac = mac.lower()
+        """Trust is loaded only from the Vigia baseline, never learned from ARP."""
+        self.logger.warning(
+            "Refused to learn trust from ARP traffic; update the Vigia baseline instead"
+        )
+        return False
 
-        if ip in self.trust_table:
-            if self.trust_table[ip] != mac:
-                return False
-        else:
-            self.trust_table[ip] = mac
-            self.logger.info(f"Learned new mapping: {ip} -> {mac}")
-        return True
-
-    def _propose_block_attacker(self, ip: str):
+    def _propose_block_attacker(self, ip: str, reason: str = "ARP spoofing detected"):
         """Phase 2 (human gate): detections propose a block; a human approves."""
         try:
             import proposals
             result = proposals.propose_block(
                 ip,
-                reason="ARP spoofing detected",
+                reason=reason,
                 source="detective_arp",
             )
             self.logger.info(f"Block proposed for IP {ip} (ref: {result.get('id', result.get('status'))})")
@@ -232,50 +290,77 @@ class ARPDetector:
             return None
 
         arp = packet[ARP]
-
         packet_info = {
             "timestamp": datetime.now().isoformat(),
             "src_ip": arp.psrc,
-            "src_mac": arp.hwsrc.lower(),
+            "src_mac": str(arp.hwsrc).lower(),
             "dst_ip": arp.pdst,
-            "dst_mac": arp.hwdst.lower() if arp.hwdst else "00:00:00:00:00:00",
+            "dst_mac": str(arp.hwdst).lower() if arp.hwdst else "00:00:00:00:00:00",
             "operation": "request" if arp.op == 1 else "reply",
-            "interface": getattr(packet, 'sniffed_on', None)
+            "interface": getattr(packet, "sniffed_on", None),
+            "trust_status": "not_evaluated",
+            "is_gateway": False,
         }
 
-        if arp.op == 2:
-            if packet_info["src_ip"] in self.trust_table:
-                expected_mac = self.trust_table[packet_info["src_ip"]]
-                if packet_info["src_mac"] != expected_mac:
-                    alert = {
-                        "type": "ARP_SPOOFING",
-                        "severity": "HIGH",
-                        "timestamp": packet_info["timestamp"],
-                        "ip": packet_info["src_ip"],
-                        "expected_mac": expected_mac,
-                        "detected_mac": packet_info["src_mac"],
-                        "dst_ip": packet_info["dst_ip"],
-                        "interface": packet_info["interface"],
-                        "alert_id": self.alert_count + 1
-                    }
+        if arp.op != 2:
+            return packet_info
 
-                    self.alerts.append(alert)
-                    self.alert_count += 1
+        src_ip = self._normalize_ip(arp.psrc)
+        src_mac = self._normalize_mac(arp.hwsrc)
+        if not src_ip or not src_mac:
+            packet_info["trust_status"] = "invalid"
+            return packet_info
 
-                    self.logger.alert(
-                        f"ARP Spoofing detected! IP={packet_info['src_ip']}, "
-                        f"Expected MAC={expected_mac}, Detected MAC={packet_info['src_mac']}"
-                    )
-                    self._save_alert(alert)
+        packet_info["src_ip"] = src_ip
+        packet_info["src_mac"] = src_mac
+        packet_info["is_gateway"] = src_ip == self.gateway_ip
+        expected_mac = self.trust_table.get(src_ip)
 
-                    if self.auto_block:
-                        self.logger.info(f"Proposing block for IP {packet_info['src_ip']} (human gate)")
-                        self._propose_block_attacker(packet_info["src_ip"])
+        if expected_mac and src_mac != expected_mac:
+            is_gateway = packet_info["is_gateway"]
+            alert = {
+                "type": "ARP_SPOOFING",
+                "severity": "CRITICAL" if is_gateway else "HIGH",
+                "timestamp": packet_info["timestamp"],
+                "ip": src_ip,
+                "expected_mac": expected_mac,
+                "detected_mac": src_mac,
+                "dst_ip": packet_info["dst_ip"],
+                "interface": packet_info["interface"],
+                "alert_id": self.alert_count + 1,
+                "is_gateway": is_gateway,
+                "gateway_ip": self.gateway_ip,
+                "trust_status": "mismatch",
+            }
+            self.alerts.append(alert)
+            self.alert_count += 1
+            self.logger.alert(
+                f"ARP spoofing detected! IP={src_ip}, "
+                f"Expected MAC={expected_mac}, Detected MAC={src_mac}"
+                + (" (gateway)" if is_gateway else "")
+            )
+            self._save_alert(alert)
+            if self.auto_block:
+                reason = (
+                    "Gateway ARP spoofing detected"
+                    if is_gateway else "ARP spoofing detected"
+                )
+                self.logger.info(f"Proposing block for IP {src_ip} (human gate)")
+                self._propose_block_attacker(src_ip, reason=reason)
+            return alert
 
-                    return alert
-            else:
-                self.add_to_trust(packet_info["src_ip"], packet_info["src_mac"])
+        if expected_mac:
+            packet_info["trust_status"] = "trusted"
+            return packet_info
 
+        packet_info["trust_status"] = "unknown"
+        observed = (src_ip, src_mac)
+        if observed not in self.observed_unknown:
+            self.observed_unknown.add(observed)
+            self.logger.warning(
+                f"Unknown ARP reply not trusted: {src_ip} -> {src_mac}; "
+                "run Vigia to update the baseline"
+            )
         return packet_info
 
     def _save_alert(self, alert: Dict[str, Any]):
@@ -352,6 +437,9 @@ class ARPDetector:
     def get_stats(self) -> Dict[str, Any]:
         return {
             "trust_table_size": len(self.trust_table),
+            "gateway_ip": self.gateway_ip,
+            "baseline_loaded": self.baseline_loaded,
+            "observed_unknown_count": len(self.observed_unknown),
             "total_alerts": self.alert_count,
             "running": self.running,
             "threshold": self.threshold,

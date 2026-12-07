@@ -59,3 +59,4 @@ data/pending_actions.json
 data/trust_list.json
 data/gate_config.json
 data/brain_config.json
+data/.abuse_auth_key

@@ -61,7 +61,7 @@ BASELINE_FILE = DEFENSA_DIR / "baseline.json"
 LOG_FILE = DEFENSA_DIR / "vigia_log.txt"
 VENDOR_FILE = DEFENSA_DIR / "vendors.json"
 
-print(f"📁 Data directory: {DATA_DIR}", file=sys.stderr)
+print(f"Data directory: {DATA_DIR}", file=sys.stderr)
 
 # ============================================================
 # INPUT SANITIZATION
@@ -341,9 +341,61 @@ def load_baseline():
             return json.load(f)
     return []
 
+def detect_gateway_ip():
+    try:
+        import ipaddress
+        import netifaces
+        gateway = netifaces.gateways().get("default", {}).get(netifaces.AF_INET)
+        if gateway:
+            return str(ipaddress.IPv4Address(str(gateway[0]).strip()))
+    except Exception:
+        pass
+    return None
+
 def save_baseline(devices):
-    with open(BASELINE_FILE, 'w', encoding='utf-8') as f:
-        json.dump(devices, f, indent=2, ensure_ascii=False)
+    """Save only validated Vigia scan results, marking the default gateway."""
+    import ipaddress
+    import re
+
+    gateway_ip = detect_gateway_ip()
+    normalized = []
+    seen = {}
+    conflicts = set()
+
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+        try:
+            ip = str(ipaddress.IPv4Address(str(device.get("ip")).strip()))
+        except (ipaddress.AddressValueError, ValueError):
+            continue
+        mac = str(device.get("mac") or "").strip().lower().replace("-", ":")
+        if mac == "00:00:00:00:00:00":
+            continue
+        if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
+            continue
+        if ip in seen and seen[ip] != mac:
+            conflicts.add(ip)
+            normalized = [item for item in normalized if item["ip"] != ip]
+            continue
+        if ip in conflicts or ip in seen:
+            continue
+
+        seen[ip] = mac
+        saved = dict(device)
+        saved["ip"] = ip
+        saved["mac"] = mac
+        if ip == gateway_ip:
+            saved["role"] = "gateway"
+            saved["is_gateway"] = True
+        else:
+            saved.pop("role", None)
+            saved.pop("is_gateway", None)
+        normalized.append(saved)
+
+    with open(BASELINE_FILE, "w", encoding="utf-8") as f:
+        json.dump(normalized, f, indent=2, ensure_ascii=False)
+    return normalized
 
 def log_alert(message):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

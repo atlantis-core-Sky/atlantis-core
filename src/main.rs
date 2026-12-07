@@ -130,6 +130,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("   • GET  /api/memory/stats");
         println!("   • POST /api/defender/block");
         println!("   • POST /api/defender/unblock");
+        println!("    POST /api/ia/ask");
+        println!("    GET  /api/ia/safe-mode");
+        println!("    POST /api/ia/toggle-safe-mode");
+        println!("    GET  /api/pending");
+        println!("    POST /api/pending/approve");
+        println!("    POST /api/pending/reject");
         println!("\n📡 Server running. Press Ctrl+C to stop.\n");
 
         if let Err(e) = api::run_server().await {

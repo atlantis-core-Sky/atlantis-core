@@ -86,13 +86,21 @@ def propose_action(action, ip, reason, source):
         return {"status": "skipped_trusted", "target": ip, "source": source,
                 "reason": reason, "timestamp": now}
     queue = load_queue()
+    decided = None
     for existing in queue:
-        if (existing.get("action") == action
-                and existing.get("target") == ip
-                and existing.get("status") == "pending"):
-            dup = dict(existing)
-            dup["status"] = "already_pending"
-            return dup
+        if existing.get("action") == action and existing.get("target") == ip:
+            if existing.get("status") == "pending":
+                dup = dict(existing)
+                dup["status"] = "already_pending"
+                return dup
+            if existing.get("status") in ("approved", "rejected"):
+                decided = existing
+    if decided is not None:
+        # A human decision sticks: automated sources do not re-propose it.
+        dup = dict(decided)
+        dup["decided_status"] = decided.get("status")
+        dup["status"] = "already_decided"
+        return dup
     proposal = {
         "id": "prop-" + datetime.now().strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6],
         "timestamp": now,
