@@ -1,81 +1,119 @@
-# Atlantis-NEXUS – Technical Details
+# Atlantis-NEXUS Technical Details
 
-## System Requirements
+## Scope
 
-- **Operating System**: Linux or WSL (Windows Subsystem for Linux).  
-- **Python**: 3.8 or later.  
-- **Rust**: 1.70 or later (installed automatically if missing).  
-- **System tools**: `nmap`, `tcpdump`, `arp-scan`, `iptables` (installed by the installer).  
-- **Ollama** (optional, for AI features).  
+Atlantis-NEXUS is a local-first defensive security suite for a home network,
+small lab, or another network the operator is authorized to monitor. It is
+active development software, not a production-hardened monitoring product.
 
-### Hardware Recommendations
+Automated detections create proposals. They do not block addresses by
+themselves unless a per-source autopilot has been explicitly enabled in the
+human-gate configuration. Autopilot is off by default.
 
-- **Minimal** (without AI): 1 GB RAM, 1 CPU core, 2 GB disk.  
-- **Typical** (with AI and honeypots): 4 GB RAM, 2 CPU cores, 4 GB disk.  
-- **Recommended** (with large AI models): 8 GB RAM, 4 CPU cores, 10 GB disk.
+## Runtime components
 
-## Performance & Resource Usage
+| Component | Role |
+| --- | --- |
+| Rust core | Terminal menu, localhost API, encrypted memory, task manager, and orchestration |
+| Python modules | Network scans, honeypots, traffic analysis, threat intelligence, anomaly detection, and the local AI assistant |
+| React interface | Optional browser interface for the localhost API |
+| Ollama | Local model runtime required by the Rust core at startup |
+| `data/` | Local runtime state, logs, baselines, queues, model files, and generated secret files |
 
-| Component         | Idle (no AI) | Active (AI) | Notes |
-|-------------------|--------------|-------------|-------|
-| Rust backend      | ~50 MB RAM   | ~50 MB      | Always running. |
-| Python scripts    | ~50 MB RAM   | ~100 MB     | Scripts run on demand or as daemons. |
-| Ollama + model    | –            | ~2–3 GB RAM | Only when AI is used. |
-| Disk (code)       | ~1.5 GB      | ~1.5 GB     | Includes Rust target and Python scripts. |
-| Disk (data)       | ~10 MB       | grows over time | Logs, threat DB, ML model. |
+The API binds to `127.0.0.1:8080`. The React development interface is a
+separate Vite process and normally uses `http://localhost:5173`.
 
-- **CPU**: Idle < 5%; active scans or analysis may spike to 20–40% temporarily.  
-- **Network**: Minimal background traffic; honeypots open ports 8081, 21, 445, 2222–2224.
+## Module notes
 
-## Module Details
+- **Vigia** scans the local network and can save a validated device baseline.
+- **Radar** tracks local-network device observations.
+- **ARP Detective** trusts only validated Vigia baseline mappings. Unknown ARP
+  replies are observed without being trusted. A known-device MAC mismatch is
+  HIGH severity; a gateway MAC mismatch is CRITICAL.
+- **Defender** manages iptables rules for manual actions and approved
+  proposals. It requires a working iptables setup and sufficient privileges.
+- **Honeypots** provide fake SSH, HTTP, FTP, and SMB services and log
+  connection and credential attempts. Their logs can contain sensitive data.
+- **Zombie** is a heuristic file scanner with quarantine support. It is not a
+  signature antivirus.
+- **Traffic Analyzer** applies connection and packet heuristics and can
+  correlate addresses with threat intelligence. Detections propose blocks
+  through the human gate.
+- **Threat Intel** stores indicators from Feodo Tracker, SSL Blacklist, Tor
+  exit nodes, and URLhaus. Feed volume and availability vary. Tor exits are
+  intelligence records, not automatic block proposals. URLhaus requires a
+  free abuse.ch Auth-Key.
+- **Anomaly Detection** trains an Isolation Forest on Atlantis event logs.
+  Features include event timing and type, severity, ports, connection counts,
+  byte ratios, and per-device history. The score is relative and depends on
+  the quality of the local training corpus.
+- **IA Cerebro** uses one configured Ollama model. Safe Mode is chat without
+  actions. Active Mode answers from Atlantis data and rejects numeric claims
+  that are absent from its data context. Chat block and unblock requests become
+  human-gate proposals.
+- **Memory** encrypts its device and event records with AES-256-GCM. Other
+  logs, queues, baselines, and state files are local plaintext unless a module
+  explicitly encrypts them.
 
-| Module | Description | Dependencies | Optional? |
-|--------|-------------|--------------|-----------|
-| Vigía | Active network scan (nmap) | `nmap` | No |
-| Radar | Passive ARP monitoring | `arp-scan` | No |
-| ARP Detective | Spoofing detection & auto‑block | `scapy` | No |
-| Defender | Firewall management (iptables/netsh) | – | No |
-| SSH Honeypot | Simulates SSH on ports 2222‑2224 | `paramiko` | No |
-| Advanced Honeypots | HTTP (8081), FTP (21), SMB (445) | `pyftpdlib`, `impacket` | Yes (FTP/SMB require libs) |
-| Zombie | Malware detection (scripts, images, documents) | `Pillow`, `numpy` | No |
-| ML Anomaly | Isolation Forest for zero‑day detection | `numpy`, `scikit-learn` | No |
-| Traffic Analyzer | Exfiltration & C2 detection | `psutil`, `scapy` | No |
-| Threat Intelligence | Malicious IP feeds | `requests`, `sqlite3` | No |
-| IA Cerebro | Local assistant with Ollama | `requests`, Ollama | Yes (AI works without Ollama, but chat fails) |
-| Memory | Encrypted storage (AES‑256‑GCM) | Rust crate | No |
+## Configuration and secrets
 
-## Limitations & Caveats
+- Brain model: `ATLANTIS_BRAIN_MODEL`, then `data/brain_config.json`, then
+  `nemotron-heretic:latest`.
+- Memory key: `ATLANTIS_MEMORY_KEY`, then `data/.memory_key`.
+- API token: `ATLANTIS_API_TOKEN`, then `data/.api_token`.
+- URLhaus key: `ABUSE_AUTH_KEY`, then `data/.abuse_auth_key`.
+- Human gate: `data/gate_config.json` and `data/trust_list.json`.
 
-- **OS**: Only Linux and WSL are supported. Windows native is not supported.  
-- **Root privileges**: Many modules require `sudo` (nmap, iptables, packet capture). Without sudo, those modules will not work.  
-- **Optional dependencies**: FTP and SMB honeypots require additional Python libraries; if they are not installed, those honeypots are disabled (the rest still work).  
-- **AI**: Requires Ollama to be installed and running. If Ollama is not present, the chat interface will show an error.  
-- **Threat Intelligence**: The database is pre‑populated with ~1300 IPs; it can be updated manually via `threat_intel.py --update`. Automatic updates are not scheduled.  
-- **Event storage**: Events are loaded from module logs on startup; they are not persisted in `memory_events.json`. This avoids duplication.  
-- **Scalability**: Not designed for large enterprise networks (hundreds of devices). It works best for home, small office, or lab environments.
+Generated secret files use owner-only permissions and are ignored by Git.
+Never commit them or local runtime data.
 
-## Ethical Use Statement
+## Network behavior
 
-Atlantis‑NEXUS is designed exclusively for defensive purposes: protecting your own network, detecting intrusions, and understanding security threats. The creators do not condone or support any illegal, offensive, or unethical use of this software. Users are solely responsible for complying with all applicable laws and for any consequences arising from their use of the software.
+Atlantis is local-first, not fully offline. Threat-intel updates, package
+installation, model downloads, and network scans make outbound connections.
 
-## Customization
+Starting the web interface also starts the advanced honeypots, traffic
+analyzer, and a threat-intel update. The advanced honeypots use HTTP port
+8081, FTP port 21, and SMB port 445. The SSH honeypot uses ports 2222-2224.
 
-- **API Token**: Change `API_TOKEN` in `src/api.rs` and recompile.  
-- **Threat Intelligence feeds**: Edit `threat_intel.py` to add new sources.  
-- **Honeypot ports**: Modify the `advanced_honeypot_start` calls in `main.rs` (the default uses HTTP:8081, FTP:21, SMB:445).  
-- **AI model**: The IA Cerebro automatically picks the best available uncensored model (dolphin‑phi, hermes3, etc.). You can force a model by editing `DEFAULT_MODEL` in `ia_cerebro.py`.
+## Privileges and degraded mode
 
-## Troubleshooting
+Raw sockets, packet capture, firewall changes, and ports below 1024 normally
+require elevated privileges. In proot, containers, or other restricted
+environments, iptables, ARP capture, and low ports may be unavailable.
+Affected modules can fail or run in a degraded mode while the API, memory,
+dashboard, brain, and unprivileged scans may still work.
 
-- **Port 8080 already in use**: Kill the process using that port (see the error message for commands) and restart.  
-- **Zombie watcher not stopping**: Check that the PID file exists (`data/zombie.pid`) and that the process is running. If not, run `sudo pkill -f zombie.py` and remove the PID file manually.  
-- **AI not responding**: Ensure Ollama is running (`ollama serve`) and that at least one model is downloaded (`ollama pull dolphin-phi`).  
-- **Modules need sudo**: If you prefer to run without sudo, you can modify the scripts to run as root, but this is not recommended.
+## Reopening notes
 
-## Support & Contributing
+Atlantis-NEXUS was dormant after April 2026 and was reopened in December 2026
+to settle known debt instead of rewriting it from scratch.
 
-Issues and pull requests are welcome. Please include detailed logs and describe your environment.
+- Phase 0 verified that the Rust core, Python environment, and local Ollama
+  model still ran.
+- Phase 1 removed hardcoded secrets, fixed recent-event ordering, and unified
+  the license and version.
+- Phase 2 added the human gate for automated block proposals.
+- Phase 3 replaced decorative model routing with one configured brain, added
+  numeric validation for Active Mode, and routed chat actions through the
+  gate.
+- Phase 4 verified live threat-intel feeds, replaced weak anomaly features,
+  hardened ARP baseline trust, and rewrote the README to match real behavior.
+- Phase 5 is portfolio cleanup: honest technical details, a recordable demo,
+  and publication of the reopened work.
 
----
+## Known limits
 
-*Last updated: March 2026*
+- Threat-intel indicators can be stale, incomplete, or wrong.
+- Anomaly detection quality depends on a real local event corpus.
+- Heuristic detection can produce false positives and false negatives.
+- The API is designed for localhost and should not be exposed through port
+  forwarding or a reverse proxy without a separate security review.
+- Protect the whole `data/` directory, including plaintext logs and queues.
+
+## Development checks
+
+    cargo test
+    cargo build
+
+Last updated: December 2026.

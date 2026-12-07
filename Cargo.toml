@@ -2,8 +2,8 @@
 name = "atlantis-core"
 version = "0.3.0"
 edition = "2021"
-description = "ATLANTIS-NEXUS Core - Autonomous Agent Operating System"
-authors = ["The Architect"]
+description = "Atlantis-NEXUS core: local-first defensive security suite"
+authors = ["SKY and ST"]
 license = "MIT"
 
 [dependencies]
@@ -45,12 +45,12 @@ dotenv = "0.15"
 # UUID for task IDs and session IDs
 uuid = { version = "1", features = ["v4"] }
 
-# Cifrado para memoria
+# Memory encryption
 aes-gcm = "0.10"
 rand = "0.8"
 base64 = "0.22"
 
-# Para verificar PID en honeypot status
+# Process checks for honeypot status
 libc = "0.2"
 
 [dev-dependencies]

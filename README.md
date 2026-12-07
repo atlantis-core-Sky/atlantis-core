@@ -162,6 +162,11 @@ Basic checks:
     cargo test
     cargo build
 
+## Documentation
+
+- [Technical details](DETAILS.md)
+- [Human-gate demo](DEMO.md)
+
 ## License
 
 MIT
