@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 
 """
-ATLANTIS - IA CEREBRO v5.2 (Final - Smart Model Selection)
+ATLANTIS - IA CEREBRO v5.3 (Phase 3: configured brain)
 • Safe Mode: Free conversation about hacking, security, vulnerabilities
 • Active Mode: ONLY Atlantis data (network stats, attacks, threats)
-• Smart model selection: prioritizes uncensored models
+• Brain model: configured in data/brain_config.json (default: nemotron-heretic)
 • No external knowledge contamination in Active Mode
 """
 
@@ -50,8 +50,9 @@ ZOMBIE_DIR = DATA_DIR / "zombie_logs"
 TRAFFIC_DIR = DATA_DIR / "traffic_logs"
 ML_DIR = DATA_DIR / "anomaly_data"
 OLLAMA_URL = "http://localhost:11434"
-DEFAULT_MODEL = "dolphin-phi"
+DEFAULT_MODEL = "nemotron-heretic:latest"
 SAFE_MODE_FILE = DATA_DIR / "ia_safe_mode"
+BRAIN_CONFIG_FILE = DATA_DIR / "brain_config.json"
 
 # IPs that are NEVER blocked
 NEVER_BLOCK_IPS = [
@@ -96,18 +97,20 @@ def update_threat_intel() -> bool:
 # ============================================================
 # MODEL DETECTION (SMART SELECTION)
 # ============================================================
-def get_available_models() -> List[Dict]:
+def get_available_models() -> Optional[List[Dict]]:
+    """Installed models, or None when Ollama itself is unreachable."""
     try:
         response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=5)
         if response.status_code == 200:
             models = response.json().get("models", [])
             return [{"name": m["name"], "size": m.get("size", 0)} for m in models]
-    except:
+    except Exception:
         pass
-    return []
+    return None
 
-def select_best_model(models: List[Dict]) -> str:
-    """Selects the best available model, prioritizing uncensored ones"""
+def fallback_model(models: List[Dict]) -> str:
+    """Fallback sweep when the configured brain is not installed:
+    prioritizes uncensored models."""
     if not models:
         return DEFAULT_MODEL
 
@@ -147,6 +150,77 @@ def select_best_model(models: List[Dict]) -> str:
     # 4. Smallest model as fallback (prevents hanging)
     sorted_models = sorted(models, key=lambda m: m.get("size", 0))
     return sorted_models[0]["name"]
+
+
+def configured_brain_model() -> str:
+    """The single source of truth for the brain: the ATLANTIS_BRAIN_MODEL
+    env var, then data/brain_config.json, then the built-in default."""
+    env_model = os.environ.get("ATLANTIS_BRAIN_MODEL", "").strip()
+    if env_model:
+        return env_model
+    try:
+        with open(BRAIN_CONFIG_FILE, "r", encoding="utf-8") as f:
+            configured = json.load(f).get("brain_model", "").strip()
+        if configured:
+            return configured
+    except Exception:
+        pass
+    return DEFAULT_MODEL
+
+
+def resolve_brain_model(models: Optional[List[Dict]]) -> str:
+    """Use the configured brain when it is installed in Ollama.
+    If it is not installed, say so plainly and fall back to the sweep."""
+    configured = configured_brain_model()
+    if models is None:
+        print(f"Ollama is unreachable on port 11434; "
+              f"using configured brain name '{configured}'.", file=sys.stderr)
+        return configured
+    if not models:
+        print(f"Ollama answered but has no models installed; "
+              f"using configured brain name '{configured}'.", file=sys.stderr)
+        return configured
+    for m in models:
+        name = m["name"]
+        if name == configured or name.startswith(configured + ":") \
+                or configured.startswith(name + ":"):
+            return name
+    fallback = fallback_model(models)
+    print(f"Configured brain model '{configured}' is not installed in Ollama; "
+          f"falling back to '{fallback}'.", file=sys.stderr)
+    return fallback
+
+
+def _normalize_number(raw: str) -> str:
+    value = float(raw.replace(",", ""))
+    if value == int(value):
+        return str(int(value))
+    return ("%f" % value).rstrip("0").rstrip(".")
+
+
+def _claim_tokens(text: str) -> set:
+    """Figures a text claims: IPv4 addresses (whole unit), percentages,
+    and plain numbers, normalized (1,368 == 1368, 3.0 == 3)."""
+    tokens = set()
+    for ip in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text):
+        tokens.add(ip)
+    rest = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", " ", text)
+    for pct in re.findall(r"\d[\d,]*(?:\.\d+)?\s*%", rest):
+        tokens.add(_normalize_number(pct.rstrip("%").strip()) + "%")
+    rest = re.sub(r"\d[\d,]*(?:\.\d+)?\s*%", " ", rest)
+    for num in re.findall(r"\d[\d,]*(?:\.\d+)?", rest):
+        tokens.add(_normalize_number(num))
+    return tokens
+
+
+def validate_active_response(response: str, context: str) -> List[str]:
+    """Phase 3.3 numeric validator: no figure in an Active Mode answer
+    that is not in the real data context. Returns the fabricated tokens,
+    empty when the answer is clean. Derived arithmetic flags on purpose:
+    Active Mode reports data, it does not invent math."""
+    allowed = _claim_tokens(context)
+    claimed = _claim_tokens(response)
+    return sorted(claimed - allowed)
 
 # ============================================================
 # DATA OBSERVER - Reads all module data
@@ -252,31 +326,45 @@ class CommandExecutor:
     def is_never_block(self, ip: str) -> bool:
         return ip in NEVER_BLOCK_IPS or ip.startswith('127.') or ip.startswith('192.168.')
 
+    def _propose(self, verb: str, ip: str) -> str:
+        """Phase 3.4: chat actions go through the human gate, never direct."""
+        try:
+            result = subprocess.run(
+                [sys.executable, f"{self.base_path}/scripts/defensa/proposals.py",
+                 verb, ip, "--reason", "Chat request via ia_cerebro",
+                 "--source", "ia_cerebro", "--json"],
+                capture_output=True, text=True, timeout=10
+            )
+            proposal = json.loads(result.stdout)
+        except Exception as e:
+            return f"Error proposing action for {ip}: {e}"
+        action = "Block" if verb == "--propose" else "Unblock"
+        status = proposal.get("status")
+        if status == "pending":
+            return (f"{action} proposed for IP {ip} "
+                    f"(proposal {proposal.get('id')}, pending human approval). "
+                    f"Approve it from the menu (option 17) or the API.")
+        if status == "already_pending":
+            return (f"{action} for IP {ip} is already pending "
+                    f"(proposal {proposal.get('id')}).")
+        if status == "skipped_trusted":
+            return f"IP {ip} is on the trust list; no block proposed."
+        if status == "approved":
+            return (f"{action} for IP {ip} executed by autopilot "
+                    f"(proposal {proposal.get('id')}).")
+        return f"Proposal result for IP {ip}: {proposal}"
+
     def block_ip(self, ip: str) -> str:
         if not self.can_execute():
             return "Safe mode: Actions disabled"
         if self.is_never_block(ip):
             return f"IP {ip} is protected (test/local IP)"
-        try:
-            subprocess.run(
-                ["sudo", f"{self.base_path}/scripts/defensa/el_defensor.py", "--block", ip, "--json"],
-                capture_output=True, timeout=10
-            )
-            return f"✅ IP {ip} blocked"
-        except Exception as e:
-            return f"Error: {e}"
+        return self._propose("--propose", ip)
 
     def unblock_ip(self, ip: str) -> str:
         if not self.can_execute():
             return "Safe mode: Actions disabled"
-        try:
-            subprocess.run(
-                ["sudo", f"{self.base_path}/scripts/defensa/el_defensor.py", "--unblock", ip, "--json"],
-                capture_output=True, timeout=10
-            )
-            return f"✅ IP {ip} unblocked"
-        except Exception as e:
-            return f"Error: {e}"
+        return self._propose("--propose-unblock", ip)
 
     def scan_network(self) -> str:
         if not self.can_execute():
@@ -390,16 +478,16 @@ NETWORK:
     def _extract_action(self, text: str) -> Optional[Tuple[str, List[str]]]:
         text_lower = text.lower()
 
-        block = re.search(r'block\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})', text_lower)
+        unblock = re.search(r'\bunblock\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})', text_lower)
+        if unblock:
+            return ("unblock", [unblock.group(1)])
+
+        block = re.search(r'\bblock\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})', text_lower)
         if block:
             ip = block.group(1)
             if ip in NEVER_BLOCK_IPS or ip.startswith('127.') or ip.startswith('192.168.'):
                 return None
             return ("block", [ip])
-
-        unblock = re.search(r'unblock\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})', text_lower)
-        if unblock:
-            return ("unblock", [unblock.group(1)])
 
         if re.search(r'scan|scan network', text_lower):
             return ("scan", [])
@@ -426,15 +514,10 @@ NETWORK:
                               self.executor.scan_network()
             return result
 
-        # Select model
-        model = select_best_model(self.models)
+        # Resolve the brain model from config (single source of truth)
+        model = resolve_brain_model(self.models)
         if self.verbose:
-            print(f"🧠 Using model: {model}")
-            # Show recommendation message
-            if "dolphin-phi" in model or "hermes" in model:
-                print("   ✅ Recommended uncensored model")
-            else:
-                print("   ⚠️ Consider using dolphin-phi or hermes3 for uncensored responses")
+            print(f"Using model: {model}")
 
         safe_mode = is_safe_mode()
 
@@ -505,6 +588,18 @@ Answer using only the data above. Start with "According to Atlantis-NEXUS data:"
             if not response.startswith("According to Atlantis-NEXUS data:"):
                 response = "According to Atlantis-NEXUS data: " + response
 
+            # Phase 3.3: numeric validator - no figure that is not in the data
+            fabricated = validate_active_response(response, context)
+            if fabricated:
+                result["success"] = False
+                result["response"] = (
+                    "According to Atlantis-NEXUS data: the brain's answer was "
+                    "rejected by the numeric validator. It cited figures that "
+                    "are not in the real data: " + ", ".join(fabricated) + "."
+                )
+                result["validation"] = {"fabricated": fabricated}
+                return result
+
             result["response"] = response
             return result
 
@@ -514,7 +609,8 @@ Answer using only the data above. Start with "According to Atlantis-NEXUS data:"
 
         return {
             "safe_mode": is_safe_mode(),
-            "models": len(self.models),
+            "models": len(self.models) if self.models else 0,
+            "ollama_reachable": self.models is not None,
             "honeypot_http": self.data.honeypot_http,
             "honeypot_ftp": self.data.honeypot_ftp,
             "honeypot_smb": self.data.honeypot_smb,
@@ -535,7 +631,7 @@ Answer using only the data above. Start with "According to Atlantis-NEXUS data:"
 def main():
     import argparse
 
-    parser = argparse.ArgumentParser(description="ATLANTIS IA Cerebro v5.2")
+    parser = argparse.ArgumentParser(description="ATLANTIS IA Cerebro v5.3")
     parser.add_argument("--ask", "-a", help="Ask a question")
     parser.add_argument("--status", action="store_true", help="Show status")
     parser.add_argument("--safe-mode", action="store_true", help="Enable safe mode (free security chat)")
@@ -575,12 +671,15 @@ def main():
 
     if args.list_models:
         models = cerebro.models
+        if models is None:
+            print("Ollama is unreachable on port 11434.")
+            return
         if args.json:
             print(json.dumps(models))
         else:
             print(f"Models ({len(models)}):")
             for m in models:
-                print(f"  • {m['name']}")
+                print(f"  - {m['name']}")
         return
 
     if args.status:
@@ -589,7 +688,7 @@ def main():
             print(json.dumps(status))
         else:
             mode = "🔒 SAFE (Free chat)" if status["safe_mode"] else "⚡ ACTIVE (Atlantis data)"
-            print(f"\n🧠 ATLANTIS IA v5.2")
+            print(f"\nATLANTIS IA v5.3")
             print(f"Mode: {mode}")
             print(f"Models: {status['models']}")
             print(f"HTTP attacks: {status['honeypot_http']}")

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::error::Error;
 use serde::Deserialize;
 
@@ -48,28 +47,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .max_by_key(|m| &m.modified_at)
     {
         println!("🆕 Most recent: {} ({})", newest.name, newest.modified_at.as_ref().unwrap());
-    }
-
-    // Initialize Model Router with dynamic model detection
-    let mut router = ModelRouter::new();
-    router.load_models(models);
-
-    // Test router with different tasks
-    println!("\n🧠 Model Router Recommendations:");
-    println!("--------------------------------");
-
-    let test_tasks = vec![
-        ("chat", TaskType::Chat),
-        ("security scan", TaskType::Security),
-        ("deep research", TaskType::Research),
-        ("execute NEMESIS", TaskType::Execution),
-        ("complex reasoning", TaskType::Reasoning),
-        ("uncensored query", TaskType::Uncensored),
-    ];
-
-    for (description, task) in test_tasks {
-        let recommended = router.recommend(task);
-        println!("🔹 {:<20} → {}", description, recommended);
     }
 
     // Initialize Memory module with relative paths
@@ -818,17 +795,6 @@ async fn fetch_models() -> Result<Vec<Model>, Box<dyn Error>> {
     Ok(models_response.models)
 }
 
-/// Task types for routing decisions
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum TaskType {
-    Chat,
-    Security,
-    Research,
-    Execution,
-    Reasoning,
-    Uncensored,
-}
-
 /// Model information from Ollama
 #[derive(Debug, Deserialize, Clone)]
 struct Model {
@@ -841,156 +807,4 @@ struct Model {
 #[derive(Debug, Deserialize)]
 struct ModelsResponse {
     models: Vec<Model>,
-}
-
-/// Performance metrics for each model
-#[derive(Debug, Clone)]
-struct ModelMetrics {
-    speed_score: u8,
-    quality_score: u8,
-    security_score: u8,
-    uncensored: bool,
-}
-
-/// The Model Router - adapts to available models
-struct ModelRouter {
-    models: Vec<Model>,
-    metrics: HashMap<String, ModelMetrics>,
-}
-
-impl ModelRouter {
-    fn new() -> Self {
-        Self {
-            models: Vec::new(),
-            metrics: HashMap::new(),
-        }
-    }
-
-    fn load_models(&mut self, models: Vec<Model>) {
-        self.models = models;
-        self.initialize_metrics();
-    }
-
-    fn initialize_metrics(&mut self) {
-        for model in &self.models {
-            let metrics = self.analyze_model(&model.name);
-            self.metrics.insert(model.name.clone(), metrics);
-        }
-    }
-
-    fn analyze_model(&self, model_name: &str) -> ModelMetrics {
-        let name = model_name.to_lowercase();
-
-        let speed_score = if name.contains("0.5b") || name.contains("0.8b") || name.contains("1.5b") || name.contains("2b") {
-            9
-        } else if name.contains("3b") || name.contains("4b") {
-            7
-        } else if name.contains("7b") || name.contains("8b") || name.contains("9b") {
-            5
-        } else if name.contains("27b") || name.contains("32b") {
-            3
-        } else {
-            5
-        };
-
-        let quality_score = if name.contains("27b") || name.contains("32b") {
-            10
-        } else if name.contains("9b") || name.contains("8b") {
-            8
-        } else if name.contains("7b") {
-            7
-        } else if name.contains("4b") || name.contains("3b") {
-            6
-        } else if name.contains("2b") {
-            5
-        } else if name.contains("0.8b") || name.contains("0.5b") {
-            4
-        } else {
-            4
-        };
-
-        let security_score = if name.contains("atlantis") || name.contains("security") || name.contains("sec") {
-            9
-        } else {
-            3
-        };
-
-        let uncensored = name.contains("abliterated") ||
-                         name.contains("uncensored") ||
-                         name.contains("josefied") ||
-                         name.contains("lfm") ||
-                         name.contains("wizard") ||
-                         name.contains("vicuna");
-
-        ModelMetrics {
-            speed_score,
-            quality_score,
-            security_score,
-            uncensored,
-        }
-    }
-
-    fn recommend(&self, task: TaskType) -> String {
-        match task {
-            TaskType::Chat => self.recommend_by_speed(),
-            TaskType::Security => self.recommend_by_security(),
-            TaskType::Research => self.recommend_by_quality(),
-            TaskType::Execution => self.recommend_by_speed(),
-            TaskType::Reasoning => self.recommend_by_quality(),
-            TaskType::Uncensored => self.recommend_uncensored(),
-        }
-    }
-
-    fn recommend_by_speed(&self) -> String {
-        self.models.iter()
-            .filter_map(|m| {
-                self.metrics.get(&m.name)
-                    .map(|metrics| (m, metrics.speed_score))
-            })
-            .max_by_key(|(_, speed)| *speed)
-            .map(|(m, _)| m.name.clone())
-            .unwrap_or_else(|| {
-                self.models.first().map(|m| m.name.clone()).unwrap_or_else(|| "unknown".to_string())
-            })
-    }
-
-    fn recommend_by_quality(&self) -> String {
-        self.models.iter()
-            .filter_map(|m| {
-                self.metrics.get(&m.name)
-                    .map(|metrics| (m, metrics.quality_score))
-            })
-            .max_by_key(|(_, quality)| *quality)
-            .map(|(m, _)| m.name.clone())
-            .unwrap_or_else(|| {
-                self.models.first().map(|m| m.name.clone()).unwrap_or_else(|| "unknown".to_string())
-            })
-    }
-
-    fn recommend_by_security(&self) -> String {
-        self.models.iter()
-            .filter_map(|m| {
-                self.metrics.get(&m.name)
-                    .map(|metrics| (m, metrics.security_score))
-            })
-            .max_by_key(|(_, security)| *security)
-            .map(|(m, _)| m.name.clone())
-            .unwrap_or_else(|| {
-                self.recommend_by_quality()
-            })
-    }
-
-    fn recommend_uncensored(&self) -> String {
-        self.models.iter()
-            .filter(|m| {
-                self.metrics.get(&m.name)
-                    .map(|metrics| metrics.uncensored)
-                    .unwrap_or(false)
-            })
-            .next()
-            .map(|m| m.name.clone())
-            .unwrap_or_else(|| {
-                self.recommend_by_quality()
-            })
-    }
 }

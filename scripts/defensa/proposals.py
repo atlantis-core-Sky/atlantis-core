@@ -64,27 +64,30 @@ def autopilot_enabled(source):
     return bool(cfg.get("autopilot", {}).get(source, False))
 
 
-def _execute_block(ip):
+def _execute(action, ip):
     """Run the Defender for real. Returns (ok, detail)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from el_defensor import DefenderController
         controller = DefenderController(verbose=False, json_output=True)
-        ok = bool(controller.block_ip(ip))
+        if action == "unblock_ip":
+            ok = bool(controller.unblock_ip(ip))
+        else:
+            ok = bool(controller.block_ip(ip))
         return ok, "defender executed" if ok else "defender reported failure"
     except Exception as e:
         return False, f"defender error: {e}"
 
 
-def propose_block(ip, reason, source):
-    """The funnel: every automated block request lands here first."""
+def propose_action(action, ip, reason, source):
+    """The funnel: every automated block/unblock request lands here first."""
     now = datetime.now().isoformat()
-    if is_trusted(ip):
+    if action == "block_ip" and is_trusted(ip):
         return {"status": "skipped_trusted", "target": ip, "source": source,
                 "reason": reason, "timestamp": now}
     queue = load_queue()
     for existing in queue:
-        if (existing.get("action") == "block_ip"
+        if (existing.get("action") == action
                 and existing.get("target") == ip
                 and existing.get("status") == "pending"):
             dup = dict(existing)
@@ -93,14 +96,14 @@ def propose_block(ip, reason, source):
     proposal = {
         "id": "prop-" + datetime.now().strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6],
         "timestamp": now,
-        "action": "block_ip",
+        "action": action,
         "target": ip,
         "reason": reason,
         "source": source,
         "status": "pending",
     }
     if autopilot_enabled(source):
-        ok, detail = _execute_block(ip)
+        ok, detail = _execute(action, ip)
         proposal["status"] = "approved"
         proposal["decided_at"] = datetime.now().isoformat()
         proposal["decided_by"] = f"autopilot:{source}"
@@ -108,6 +111,14 @@ def propose_block(ip, reason, source):
     queue.append(proposal)
     _save_json(QUEUE_FILE, queue)
     return proposal
+
+
+def propose_block(ip, reason, source):
+    return propose_action("block_ip", ip, reason, source)
+
+
+def propose_unblock(ip, reason, source):
+    return propose_action("unblock_ip", ip, reason, source)
 
 
 def list_proposals(status=None):
@@ -126,7 +137,7 @@ def _decide(proposal_id, approve, decided_by="human"):
             p["decided_at"] = datetime.now().isoformat()
             p["decided_by"] = decided_by
             if approve:
-                ok, detail = _execute_block(p["target"])
+                ok, detail = _execute(p.get("action", "block_ip"), p["target"])
                 p["status"] = "approved"
                 p["execution"] = {"ok": ok, "detail": detail}
             else:
@@ -145,10 +156,11 @@ def reject_proposal(proposal_id):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Atlantis human gate: block proposals")
+    parser = argparse.ArgumentParser(description="Atlantis human gate: block/unblock proposals")
     parser.add_argument("--propose", metavar="IP", help="Propose blocking this IP")
-    parser.add_argument("--reason", default="", help="Why this block is proposed")
-    parser.add_argument("--source", default="manual", help="Module proposing the block")
+    parser.add_argument("--propose-unblock", metavar="IP", help="Propose unblocking this IP")
+    parser.add_argument("--reason", default="", help="Why this action is proposed")
+    parser.add_argument("--source", default="manual", help="Module proposing the action")
     parser.add_argument("--list", action="store_true", help="List proposals")
     parser.add_argument("--status", default=None, help="Filter --list by status")
     parser.add_argument("--approve", metavar="ID", help="Approve a proposal (executes the block)")
@@ -158,6 +170,8 @@ def main():
 
     if args.propose:
         result = propose_block(args.propose, args.reason, args.source)
+    elif args.propose_unblock:
+        result = propose_unblock(args.propose_unblock, args.reason, args.source)
     elif args.approve:
         result = approve_proposal(args.approve)
     elif args.reject:
